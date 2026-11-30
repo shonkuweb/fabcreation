@@ -29,6 +29,7 @@ import {
   toggleWishlistByMode,
   getWishlistItems,
   getCartCount,
+  isProductVisibleInMode,
   isUserLoggedIn,
 } from "@/lib/cart";
 
@@ -177,14 +178,12 @@ export default function ShopScreen({
       }
     } catch {}
 
-    fetch("/api/products")
+    fetch(`/api/products?mode=${storeMode}`)
       .then((r) => r.json())
       .then((d) => {
         if (d.success && Array.isArray(d.products)) {
-          setProducts(d.products);
-          try {
-            localStorage.setItem("fc_cached_products", JSON.stringify(d.products));
-          } catch {}
+          const visible = d.products.filter((p: Product) => isProductVisibleInMode(p, storeMode));
+          setProducts(visible);
         }
       })
       .catch((err) => console.error("Failed to load products in ShopScreen:", err));
@@ -279,14 +278,9 @@ export default function ShopScreen({
   };
 
   // Filter products by channel, search, and category
-  const filteredProducts = products.filter((p) => {
-    // 1. Channel filter
-    if (storeMode === "wholesale") {
-      if (p.channel !== "wholesale" && p.channel !== "both" && p.channel) return false;
-    } else {
-      if (p.channel !== "retail" && p.channel !== "both" && p.channel) return false;
-    }
+  const channelProducts = products.filter((p) => isProductVisibleInMode(p, storeMode));
 
+  const filteredProducts = channelProducts.filter((p) => {
     const matchesSearch =
       !searchQuery ||
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -424,11 +418,11 @@ export default function ShopScreen({
                     : "bg-[#111111] border border-[#262626] text-[#8e8e93] hover:text-white hover:border-[#383838]"
                 }`}
               >
-                All ({products.length})
+                All ({channelProducts.length})
               </button>
 
               {displayedCategories.map((cat) => {
-                const count = products.filter(
+                const count = channelProducts.filter(
                   (p) => p.category?.toLowerCase() === cat.name.toLowerCase()
                 ).length;
                 const isSelected = activeCategory?.toLowerCase() === cat.name.toLowerCase();
@@ -488,7 +482,7 @@ export default function ShopScreen({
               {filteredProducts.map((product) => (
                 <div
                   key={product.id}
-                  onClick={() => onSelectProduct?.(product)}
+                  onClick={() => handleProductClick(product)}
                   className="bg-[#0d0d0d] border border-[#202020] rounded-[18px] overflow-hidden flex flex-col transition-all duration-300 hover:border-[#383838] cursor-pointer group"
                 >
                   {/* Image & Wishlist Button */}

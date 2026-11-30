@@ -240,13 +240,31 @@ export async function POST(req: Request) {
       gst: finalGst,
       shipping: finalShipping,
       total: finalTotal,
-      status: body.paymentStatus === "paid" ? "Confirmed" : "Pending",
+      status: "Confirmed",
       orderType,
       paymentStatus: body.paymentStatus,
       paymentMethod: body.paymentMethod,
       razorpayOrderId: body.razorpayOrderId,
       razorpayPaymentId: body.razorpayPaymentId,
     });
+
+    // Persist shipping address as the customer's primary address
+    if (shippingAddress && typeof shippingAddress === "object" && shippingAddress.addressLine) {
+      try {
+        const { saveCustomerPrimaryAddress } = await import("@/lib/db");
+        saveCustomerPrimaryAddress(
+          orderType,
+          {
+            email: emailStr,
+            mobile: validMobile,
+            name: (customerName || "").trim(),
+          },
+          shippingAddress
+        );
+      } catch (saveErr) {
+        console.warn("[Orders API] Primary address persistence note:", saveErr);
+      }
+    }
 
     // Send confirmation email
     let recipientEmail = emailStr || (validMobile.includes("@") ? validMobile : "");

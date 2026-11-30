@@ -30,6 +30,7 @@ import {
   toggleWishlistByMode,
   getWishlistItems,
   getCartCount,
+  isProductVisibleInMode,
   isUserLoggedIn,
 } from "@/lib/cart";
 
@@ -180,14 +181,12 @@ export default function HomeScreen({
       }
     } catch {}
 
-    fetch("/api/products")
+    fetch(`/api/products?mode=${storeMode}`)
       .then((r) => r.json())
       .then((d) => {
         if (d.success && Array.isArray(d.products)) {
-          setProducts(d.products);
-          try {
-            localStorage.setItem("fc_cached_products", JSON.stringify(d.products));
-          } catch {}
+          const visible = d.products.filter((p: Product) => isProductVisibleInMode(p, storeMode));
+          setProducts(visible);
         }
       })
       .catch((err) => console.error("Failed to load products in HomeScreen:", err));
@@ -295,12 +294,7 @@ export default function HomeScreen({
   };
 
   // Filter products by active store mode channel
-  const channelProducts = products.filter((p) => {
-    if (storeMode === "wholesale") {
-      return p.channel === "wholesale" || p.channel === "both" || !p.channel;
-    }
-    return p.channel === "retail" || p.channel === "both" || !p.channel;
-  });
+  const channelProducts = products.filter((p) => isProductVisibleInMode(p, storeMode));
 
   const featured = channelProducts.filter((p) => p.featured);
   const displayProducts = featured.length > 0 ? featured.slice(0, 10) : channelProducts.slice(0, 10);
@@ -432,7 +426,7 @@ export default function HomeScreen({
             <div className="flex md:hidden items-start gap-3.5 sm:gap-4 overflow-x-auto pb-2 pt-1 scrollbar-none px-1">
               {displayedCategoryItems.slice(0, 4).map((catItem) => {
                 const catName = catItem.name;
-                const categoryProduct = products.find(
+                const categoryProduct = channelProducts.find(
                   (p) => p.category?.toLowerCase() === catName.toLowerCase() && p.image
                 );
                 const thumbnailSrc = catItem.image || categoryProduct?.image;
@@ -497,7 +491,7 @@ export default function HomeScreen({
             <div className="hidden md:flex items-start justify-center gap-6 lg:gap-8 overflow-x-auto pb-2 pt-1 scrollbar-none px-1">
               {displayedCategoryItems.slice(0, 6).map((catItem) => {
                 const catName = catItem.name;
-                const categoryProduct = products.find(
+                const categoryProduct = channelProducts.find(
                   (p) => p.category?.toLowerCase() === catName.toLowerCase() && p.image
                 );
                 const thumbnailSrc = catItem.image || categoryProduct?.image;

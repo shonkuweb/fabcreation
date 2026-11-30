@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import type { Product, Category } from "@/lib/db";
 import { type StoreSettings, defaultSettings } from "@/lib/settings";
-import { getCartCount, getWishlistItems } from "@/lib/cart";
+import { getCartCount, getWishlistItems, isProductVisibleInMode } from "@/lib/cart";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 
@@ -46,6 +46,7 @@ interface CategoriesScreenProps {
   onSelectCategory?: (category: string | null) => void;
   onSignOut?: () => void;
   onOpenMenu?: () => void;
+  onBack?: () => void;
   settings?: Partial<StoreSettings>;
 }
 
@@ -71,6 +72,7 @@ export default function CategoriesScreen({
   onSelectCategory,
   onSignOut,
   onOpenMenu,
+  onBack,
   settings,
 }: CategoriesScreenProps) {
   const router = useRouter();
@@ -132,14 +134,12 @@ export default function CategoriesScreen({
       })
       .catch(() => {});
 
-    fetch("/api/products")
+    fetch(`/api/products?mode=${storeMode}`)
       .then((r) => r.json())
       .then((d) => {
         if (d.success && Array.isArray(d.products)) {
-          setProducts(d.products);
-          try {
-            localStorage.setItem("fc_cached_products", JSON.stringify(d.products));
-          } catch {}
+          const visible = d.products.filter((p: Product) => isProductVisibleInMode(p, storeMode));
+          setProducts(visible);
         }
       })
       .catch(() => {});
@@ -178,32 +178,23 @@ export default function CategoriesScreen({
   }, [validCategories, searchQuery]);
 
   // Total available products relevant to current channel
-  const totalChannelProductsCount = useMemo(() => {
-    return products.filter((p) => {
-      if (storeMode === "wholesale") {
-        return p.channel === "wholesale" || p.channel === "both" || !p.channel;
-      }
-      return p.channel === "retail" || p.channel === "both" || !p.channel;
-    }).length;
+  const channelProducts = useMemo(() => {
+    return products.filter((p) => isProductVisibleInMode(p, storeMode));
   }, [products, storeMode]);
+
+  const totalChannelProductsCount = channelProducts.length;
 
   // Helper to count products in a given category for current channel
   const getProductCountForCategory = (categoryName: string) => {
-    return products.filter((p) => {
-      const matchesCategory =
-        p.category && p.category.trim().toLowerCase() === categoryName.trim().toLowerCase();
-      if (!matchesCategory) return false;
-      if (storeMode === "wholesale") {
-        return p.channel === "wholesale" || p.channel === "both" || !p.channel;
-      }
-      return p.channel === "retail" || p.channel === "both" || !p.channel;
-    }).length;
+    return channelProducts.filter(
+      (p) => p.category && p.category.trim().toLowerCase() === categoryName.trim().toLowerCase()
+    ).length;
   };
 
   // Find representative image for category
   const getCategoryThumbnail = (catItem: { id: string; name: string; image?: string }) => {
     if (catItem.image && catItem.image.trim()) return catItem.image;
-    const prod = products.find(
+    const prod = channelProducts.find(
       (p) =>
         p.category &&
         p.category.trim().toLowerCase() === catItem.name.trim().toLowerCase() &&
@@ -244,6 +235,16 @@ export default function CategoriesScreen({
     else router.push("/account");
   };
 
+  const handleBack = () => {
+    if (onBack) {
+      onBack();
+    } else if (typeof window !== "undefined" && window.history.length > 1) {
+      window.history.back();
+    } else {
+      navigateToHome();
+    }
+  };
+
   return (
     <div className="relative min-h-screen w-full bg-[#050505] text-white flex flex-col items-center justify-start pb-28 select-none">
       {/* Unified Luxury Header */}
@@ -276,11 +277,12 @@ export default function CategoriesScreen({
         <div className="flex items-center justify-between mb-4 sm:mb-6">
           <button
             type="button"
-            onClick={navigateToHome}
+            onClick={handleBack}
             className="flex items-center gap-2 text-xs sm:text-sm text-[#8e8e93] hover:text-[#f5c767] transition-colors cursor-pointer group"
+            title="Go Back"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
-            <span>Back to Home</span>
+            <span>Back</span>
           </button>
 
           <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-[#666]">

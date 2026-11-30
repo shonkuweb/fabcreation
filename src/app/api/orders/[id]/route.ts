@@ -19,7 +19,7 @@ export async function PATCH(
 
     const { status } = await req.json();
     if (
-      !["Pending", "Confirmed", "Dispatched", "Delivered"].includes(status)
+      !["Confirmed", "Packing", "Dispatched", "Delivered"].includes(status)
     ) {
       return NextResponse.json(
         { success: false, message: "Invalid order status" },

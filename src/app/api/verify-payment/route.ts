@@ -219,18 +219,19 @@ export async function POST(req: Request) {
         razorpayPaymentId: razorpay_payment_id,
       });
 
-      // Persist address to retail user account for future auto-fill
+      // Persist shipping address as the customer's primary address (for both retail and wholesale)
       if (finalShippingAddress && typeof finalShippingAddress === "object" && finalShippingAddress.addressLine) {
         try {
-          const { upsertRetailUser } = await import("@/lib/db");
-          if (mode === "retail" && emailStr) {
-            upsertRetailUser({
-              name: finalCustomerName,
+          const { saveCustomerPrimaryAddress } = await import("@/lib/db");
+          saveCustomerPrimaryAddress(
+            mode,
+            {
               email: emailStr,
               mobile: finalMobile,
-              addresses: [finalShippingAddress],
-            });
-          }
+              name: finalCustomerName,
+            },
+            finalShippingAddress
+          );
         } catch (saveErr) {
           console.warn("[Verify Payment] User address persistence note:", saveErr);
         }

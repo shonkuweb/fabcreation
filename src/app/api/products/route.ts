@@ -5,14 +5,27 @@ import { isAdminAuthenticated } from "@/lib/adminAuth";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const products = getProducts();
+    const { searchParams } = new URL(req.url);
+    const mode = searchParams.get("mode");
+    let products = getProducts();
+
+    if (mode === "retail") {
+      products = products.filter(
+        (p) => p.channel === "retail" || p.channel === "both" || !p.channel
+      );
+    } else if (mode === "wholesale") {
+      products = products.filter(
+        (p) => p.channel === "wholesale" || p.channel === "both" || !p.channel
+      );
+    }
+
     return NextResponse.json(
       { success: true, products },
       {
         headers: {
-          "Cache-Control": "public, max-age=10, stale-while-revalidate=59",
+          "Cache-Control": mode ? "no-store" : "public, max-age=10, stale-while-revalidate=59",
         },
       }
     );

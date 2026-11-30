@@ -26,7 +26,7 @@ import {
 import CategoriesModal from "@/components/CategoriesModal";
 import StoreModeToggle from "@/components/StoreModeToggle";
 import RetailLoginModal from "@/components/RetailLoginModal";
-import type { OrderItem, Category, Product, UserAddress } from "@/lib/db";
+import type { OrderItem, Category, Product } from "@/lib/db";
 import { type StoreSettings, defaultSettings } from "@/lib/settings";
 import {
   getCartItems,
@@ -37,7 +37,9 @@ import {
   fetchCartFromServer,
   addToCartByMode,
   getAccountAddresses,
-  saveAccountAddresses,
+  savePrimaryOrderAddress,
+  fetchAccountProfileFromServer,
+  isProductVisibleInMode,
   isUserLoggedIn,
 } from "@/lib/cart";
 
@@ -62,6 +64,7 @@ interface CartScreenProps {
   onSelectCategory?: (category: string | null) => void;
   onSelectProduct?: (product: Product) => void;
   onSignOut?: () => void;
+  onBack?: () => void;
 }
 
 export default function CartScreen({
@@ -85,6 +88,7 @@ export default function CartScreen({
   onSelectCategory,
   onSelectProduct,
   onSignOut,
+  onBack,
 }: CartScreenProps) {
   const router = useRouter();
   const [activeCartMode, setActiveCartMode] = useState<"retail" | "wholesale">(storeMode);
@@ -237,6 +241,25 @@ export default function CartScreen({
         phone: prev.phone || storedPhone || "",
       }));
     }
+
+    // Also hydrate primary address from server database in case local cache is stale/empty
+    fetchAccountProfileFromServer(activeCartMode).then((u) => {
+      if (u && Array.isArray(u.addresses) && u.addresses.length > 0) {
+        const primary = u.addresses[0];
+        setShippingDetails((prev) => ({
+          ...prev,
+          name: prev.name || primary.contactName || u.name || "",
+          phone: prev.phone || (primary.phone || u.mobile || "").replace(/\D/g, ""),
+          email: prev.email || u.email || "",
+          addressLine: prev.addressLine || primary.addressLine || "",
+          city: prev.city || primary.city || "",
+          state: prev.state || primary.state || "",
+          pincode: prev.pincode || primary.pincode || "",
+          businessName: prev.businessName || primary.businessName || u.companyName || "",
+          gstin: prev.gstin || primary.gstin || u.gstin || "",
+        }));
+      }
+    });
   }, [activeCartMode, userMobile]);
 
   const hasValidAddress = Boolean(
@@ -288,33 +311,6 @@ export default function CartScreen({
     }
 
     return true;
-  };
-
-  const saveCurrentAddress = () => {
-    const cleanPhone = shippingDetails.phone.replace(/\D/g, "");
-    const addrObj: UserAddress = {
-      id: `addr_${Date.now()}`,
-      contactName: shippingDetails.name.trim(),
-      phone: cleanPhone,
-      addressLine: shippingDetails.addressLine.trim(),
-      city: shippingDetails.city.trim(),
-      state: shippingDetails.state.trim(),
-      pincode: shippingDetails.pincode.trim(),
-      businessName: shippingDetails.businessName.trim() || undefined,
-      gstin: shippingDetails.gstin.trim() || undefined,
-    };
-    saveAccountAddresses(activeCartMode, [addrObj]);
-    try {
-      localStorage.setItem("fc_user_name", shippingDetails.name.trim());
-      if (shippingDetails.email.trim()) {
-        localStorage.setItem("fc_retail_email", shippingDetails.email.trim());
-        localStorage.setItem("fc_user_email", shippingDetails.email.trim());
-      }
-      if (cleanPhone) {
-        localStorage.setItem("fc_retail_mobile", cleanPhone);
-        localStorage.setItem("fc_user_mobile", cleanPhone);
-      }
-    } catch {}
   };
 
   // Sync activeCartMode when storeMode prop changes
@@ -369,7 +365,7 @@ export default function CartScreen({
     if (initialProducts && initialProducts.length > 0) {
       setAllProducts(initialProducts);
     } else {
-      fetch("/api/products", { cache: "no-store" })
+      fetch(`/api/products?mode=${activeCartMode}`, { cache: "no-store" })
         .then((r) => r.json())
         .then((d) => {
           if (d.success && Array.isArray(d.products)) {
@@ -378,7 +374,7 @@ export default function CartScreen({
         })
         .catch(console.error);
     }
-  }, [initialProducts]);
+  }, [initialProducts, activeCartMode]);
 
   const cartProductIds = React.useMemo(() => new Set(cart.map((i) => i.id)), [cart]);
 
@@ -386,10 +382,7 @@ export default function CartScreen({
     return allProducts
       .filter((p) => {
         if (cartProductIds.has(p.id)) return false;
-        if (activeCartMode === "wholesale") {
-          return p.channel === "wholesale" || p.channel === "both" || !p.channel;
-        }
-        return p.channel === "retail" || p.channel === "both" || !p.channel;
+        return isProductVisibleInMode(p, activeCartMode);
       })
       .slice(0, 4);
   }, [allProducts, cartProductIds, activeCartMode]);
@@ -420,6 +413,16 @@ export default function CartScreen({
   const navCategories = () => {
     if (onNavigateCategories) onNavigateCategories();
     else router.push("/categories");
+  };
+
+  const handleBack = () => {
+    if (onBack) {
+      onBack();
+    } else if (typeof window !== "undefined" && window.history.length > 1) {
+      window.history.back();
+    } else {
+      navShop();
+    }
   };
 
   // Store Settings (Dynamic B2B & B2C rules)
@@ -543,8 +546,6 @@ export default function CartScreen({
     if (!validateAddressFields(true)) {
       return;
     }
-
-    saveCurrentAddress();
 
     // 2. Retail Login Check & Minimum Cart Value Check
     if (activeCartMode === "retail") {
@@ -746,6 +747,16 @@ export default function CartScreen({
 
             const verifyData = await verifyRes.json();
             if (verifyRes.ok && verifyData.success && verifyData.order) {
+              // Save the provided delivery address as the customer's primary address
+              savePrimaryOrderAddress(
+                activeCartMode,
+                finalShippingAddress,
+                {
+                  name: customerName,
+                  email: customerEmail,
+                  mobile: customerMobile,
+                }
+              );
               clearCartByMode(activeCartMode);
               setCart([]);
               onClearCart?.();
@@ -837,12 +848,12 @@ export default function CartScreen({
         <div className="flex items-center justify-between py-2 mb-5">
           <button
             type="button"
-            onClick={navShop}
+            onClick={handleBack}
             className="h-10 px-3.5 rounded-full bg-[#141414] border border-[#262626] flex items-center justify-center gap-2 text-white hover:text-[#e5a93c] hover:border-[#e5a93c]/50 transition-colors cursor-pointer text-xs sm:text-sm font-medium"
-            title="Continue Shopping"
+            title="Go Back"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Continue Shopping</span>
+            <span className="hidden sm:inline">Back</span>
           </button>
           <div className="text-center">
             <h1 className="text-lg sm:text-2xl font-serif font-medium text-white">

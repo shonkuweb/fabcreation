@@ -380,10 +380,7 @@ export default function Header({
             {/* Home Tab */}
             <button
               type="button"
-              onClick={() => {
-                onSelectCategory?.(null);
-                onNavigateHome();
-              }}
+              onClick={onNavigateHome}
               className={`px-4 py-2 text-[13px] transition-all cursor-pointer ${
                 isHomeActive
                   ? "bg-[#1c160a] text-[#f5c767] border-b-2 border-[#e5a93c] font-semibold rounded-t-md"

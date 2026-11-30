@@ -29,9 +29,12 @@ import {
   Building,
   ShieldCheck,
   X,
+  Search,
+  Calendar,
 } from "lucide-react";
 import CategoriesModal from "@/components/CategoriesModal";
 import type { Order, Category, Product } from "@/lib/db";
+import { matchesOrderFilter } from "@/lib/orderSearch";
 import {
   getWishlistItems,
   toggleWishlistByMode,
@@ -42,6 +45,7 @@ import {
   getAccountAddresses,
   saveAccountAddresses,
   fetchAccountProfileFromServer,
+  isProductVisibleInMode,
 } from "@/lib/cart";
 
 export interface UserAddress {
@@ -78,6 +82,7 @@ interface AccountScreenProps {
   onNavigateCategories?: () => void;
   onSelectCategory?: (category: string | null) => void;
   onSignOut?: () => void;
+  onBack?: () => void;
 }
 
 export default function AccountScreen({
@@ -102,12 +107,15 @@ export default function AccountScreen({
   onNavigateCategories,
   onSelectCategory,
   onSignOut,
+  onBack,
 }: AccountScreenProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"profile" | "orders" | "wishlist" | "addresses">("orders");
   const [isCategoriesOpen, setIsCategoriesOpen] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [orderSearchQuery, setOrderSearchQuery] = useState("");
+  const [orderDateFilter, setOrderDateFilter] = useState("");
   const [notification, setNotification] = useState<string | null>(null);
 
   const [cartCount, setCartCount] = useState<number>(initialCartCount);
@@ -134,6 +142,16 @@ export default function AccountScreen({
   const navCategories = () => {
     if (onNavigateCategories) onNavigateCategories();
     else router.push("/categories");
+  };
+
+  const handleBack = () => {
+    if (onBack) {
+      onBack();
+    } else if (typeof window !== "undefined" && window.history.length > 1) {
+      window.history.back();
+    } else {
+      navHome();
+    }
   };
 
   // Profile state with database & storage persistence
@@ -210,11 +228,13 @@ export default function AccountScreen({
     const ids = getWishlistItems(storeMode);
     setWishlist(ids);
 
-    fetch("/api/products", { cache: "no-store" })
+    fetch(`/api/products?mode=${storeMode}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => {
         if (d.success && Array.isArray(d.products)) {
-          const matched = d.products.filter((p: Product) => ids.includes(p.id));
+          const matched = d.products.filter(
+            (p: Product) => ids.includes(p.id) && isProductVisibleInMode(p, storeMode)
+          );
           setWishlistProducts(matched);
         }
       })
@@ -247,7 +267,11 @@ export default function AccountScreen({
 
   const retailOrders = orders.filter((o) => (o.orderType || "retail") === "retail");
   const wholesaleOrders = orders.filter((o) => o.orderType === "wholesale");
-  const displayedOrders = storeMode === "wholesale" ? wholesaleOrders : retailOrders;
+  const channelOrders = storeMode === "wholesale" ? wholesaleOrders : retailOrders;
+  const displayedOrders = channelOrders.filter((o) =>
+    matchesOrderFilter(o, orderSearchQuery, orderDateFilter)
+  );
+  const hasOrderFilters = Boolean(orderSearchQuery.trim() || orderDateFilter);
 
   const handleToggleWishlist = (productId: string) => {
     onToggleWishlist?.(productId);
@@ -404,12 +428,12 @@ export default function AccountScreen({
         <div className="flex items-center justify-between py-2 mb-4 border-b border-[#181818]">
           <button
             type="button"
-            onClick={navHome}
+            onClick={handleBack}
             className="h-9 px-3 rounded-full bg-[#141414] border border-[#262626] flex items-center justify-center gap-2 text-white hover:text-[#e5a93c] transition-colors cursor-pointer text-xs font-medium"
-            title="Back to Home"
+            title="Go Back"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Home</span>
+            <span className="hidden sm:inline">Back</span>
           </button>
           <span className="text-xs sm:text-sm font-serif tracking-widest text-[#e5a93c] uppercase font-semibold">
             Account & Order History
@@ -704,6 +728,57 @@ export default function AccountScreen({
               </button>
             </div>
 
+            {/* Orders Search Bar (Name, Order ID & Date) */}
+            {channelOrders.length > 0 && (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8e8e93]" />
+                  <input
+                    type="text"
+                    placeholder="Search orders by name, order ID, or date..."
+                    value={orderSearchQuery}
+                    onChange={(e) => setOrderSearchQuery(e.target.value)}
+                    className="w-full h-10 rounded-xl bg-[#0d0d0d] border border-[#222222] pl-9 pr-8 text-xs text-white placeholder-[#666] outline-none focus:border-[#e5a93c]"
+                  />
+                  {orderSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setOrderSearchQuery("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8e8e93] hover:text-white p-0.5 cursor-pointer"
+                      title="Clear search"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 sm:flex-initial">
+                    <Calendar className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#e5a93c] pointer-events-none" />
+                    <input
+                      type="date"
+                      value={orderDateFilter}
+                      onChange={(e) => setOrderDateFilter(e.target.value)}
+                      aria-label="Filter orders by date"
+                      title="Filter by order date"
+                      className="h-10 w-full sm:w-auto rounded-xl bg-[#0d0d0d] border border-[#222222] pl-8 pr-3 text-xs text-white outline-none focus:border-[#e5a93c] [color-scheme:dark]"
+                    />
+                  </div>
+                  {hasOrderFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSearchQuery("");
+                        setOrderDateFilter("");
+                      }}
+                      className="h-10 px-3 rounded-xl bg-[#141414] border border-[#2a2a2a] hover:border-[#e5a93c]/60 text-xs text-[#e5a93c] font-medium transition-colors cursor-pointer shrink-0"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Orders List or Empty State */}
             {displayedOrders.length > 0 ? (
               <div className="space-y-3">
@@ -742,12 +817,12 @@ export default function AccountScreen({
                             ? "bg-emerald-950/60 border border-emerald-500/40 text-emerald-400"
                             : order.status === "Dispatched"
                             ? "bg-blue-950/60 border border-blue-500/40 text-blue-400"
-                            : order.status === "Confirmed"
-                            ? "bg-amber-950/60 border border-amber-500/40 text-amber-400"
-                            : "bg-neutral-800 border border-neutral-700 text-neutral-300"
+                            : order.status === "Packing"
+                            ? "bg-purple-950/60 border border-purple-500/40 text-purple-300"
+                            : "bg-amber-950/60 border border-amber-500/40 text-amber-400"
                         }`}
                       >
-                        {order.status}
+                        {(order.status as string) === "Pending" || !order.status ? "Confirmed" : order.status}
                       </span>
                     </div>
 
@@ -810,23 +885,40 @@ export default function AccountScreen({
                 </div>
 
                 <h3 className="text-white text-[22px] font-serif font-medium leading-tight mb-2">
-                  No {orderChannelTab === "wholesale" ? "wholesale" : "retail"} orders yet
+                  {hasOrderFilters
+                    ? "No matching orders found"
+                    : `No ${orderChannelTab === "wholesale" ? "wholesale" : "retail"} orders yet`}
                 </h3>
 
                 <p className="text-[#8e8e93] text-[13.5px] leading-relaxed max-w-[270px] mb-8">
-                  {orderChannelTab === "wholesale"
+                  {hasOrderFilters
+                    ? "Try a different name, order ID, or date filter."
+                    : orderChannelTab === "wholesale"
                     ? "Explore our bulk catalog and place your first wholesale order."
                     : "Start exploring our beautiful jewelry collection and place your first order."}
                 </p>
 
-                <button
-                  onClick={navShop}
-                  className="w-full h-[48px] rounded-[14px] bg-[#141109] border border-[#e5a93c] hover:bg-[#e5a93c] hover:text-black text-[#e5a93c] font-medium text-[14px] flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md cursor-pointer"
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  <span>Start Shopping</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                {hasOrderFilters ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrderSearchQuery("");
+                      setOrderDateFilter("");
+                    }}
+                    className="w-full h-[48px] rounded-[14px] bg-[#141109] border border-[#e5a93c] hover:bg-[#e5a93c] hover:text-black text-[#e5a93c] font-medium text-[14px] flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md cursor-pointer"
+                  >
+                    <span>Reset Search &amp; Date</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={navShop}
+                    className="w-full h-[48px] rounded-[14px] bg-[#141109] border border-[#e5a93c] hover:bg-[#e5a93c] hover:text-black text-[#e5a93c] font-medium text-[14px] flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md cursor-pointer"
+                  >
+                    <ShoppingBag className="w-4 h-4" />
+                    <span>Start Shopping</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -955,7 +1047,7 @@ export default function AccountScreen({
           <div className="animate-fade-in space-y-4">
             <div className="flex items-center justify-between">
               <h4 className="text-white text-[16px] font-serif font-medium">
-                Saved B2B Addresses ({addresses.length})
+                {storeMode === "wholesale" ? "Saved B2B Addresses" : "Saved Addresses"} ({addresses.length})
               </h4>
               <button
                 onClick={() => setIsAddAddressOpen(true)}
@@ -969,17 +1061,24 @@ export default function AccountScreen({
             {/* Addresses list */}
             {addresses.length > 0 ? (
               <div className="space-y-3">
-                {addresses.map((addr) => (
+                {addresses.map((addr, idx) => (
                   <div
                     key={addr.id}
-                    className="w-full bg-[#0d0d0d] border border-[#222222] rounded-[20px] p-4 shadow-md space-y-2 relative"
+                    className={`w-full bg-[#0d0d0d] border rounded-[20px] p-4 shadow-md space-y-2 relative ${
+                      idx === 0 ? "border-[#e5a93c]/50" : "border-[#222222]"
+                    }`}
                   >
                     <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <Building className="w-4 h-4 text-[#e5a93c]" />
                         <h5 className="text-white font-medium text-sm">
-                          {addr.businessName}
+                          {addr.businessName || addr.contactName || "Delivery Address"}
                         </h5>
+                        {idx === 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#1c160c] border border-[#e5a93c]/60 text-[#f5c767] text-[10px] font-semibold uppercase tracking-wider">
+                            Primary
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"

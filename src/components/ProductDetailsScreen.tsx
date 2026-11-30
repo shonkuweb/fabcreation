@@ -41,6 +41,7 @@ import {
   toggleWishlistByMode,
   getWishlistItems,
   getCartCount,
+  isProductVisibleInMode,
   isUserLoggedIn,
 } from "@/lib/cart";
 
@@ -293,7 +294,7 @@ export default function ProductDetailsScreen({
           const saved = localStorage.getItem("fc_selected_product");
           if (saved) {
             const parsed = JSON.parse(saved);
-            if (parsed && parsed.id) {
+            if (parsed && parsed.id && isProductVisibleInMode(parsed, storeMode)) {
               setProduct(parsed);
               setLoading(false);
               loadedFromLocal = true;
@@ -302,26 +303,26 @@ export default function ProductDetailsScreen({
         }
       } catch {}
 
-      fetch("/api/products")
+      fetch(`/api/products?mode=${storeMode}`)
         .then((r) => r.json())
         .then((d) => {
           if (d.success && Array.isArray(d.products)) {
-            setAllProducts(d.products);
-            try {
-              localStorage.setItem("fc_cached_products", JSON.stringify(d.products));
-            } catch {}
+            const visible = d.products.filter((p: Product) => isProductVisibleInMode(p, storeMode));
+            setAllProducts(visible);
             if (paramId) {
-              const matched = d.products.find((p: Product) => p.id === paramId);
+              const matched = visible.find((p: Product) => p.id === paramId);
               if (matched) {
                 setProduct(matched);
                 try {
                   localStorage.setItem("fc_selected_product", JSON.stringify(matched));
                 } catch {}
+              } else {
+                setProduct(null);
               }
-            } else if (!loadedFromLocal && d.products.length > 0) {
-              setProduct(d.products[0]);
+            } else if (!loadedFromLocal && visible.length > 0) {
+              setProduct(visible[0]);
               try {
-                localStorage.setItem("fc_selected_product", JSON.stringify(d.products[0]));
+                localStorage.setItem("fc_selected_product", JSON.stringify(visible[0]));
               } catch {}
             }
           }
@@ -332,16 +333,13 @@ export default function ProductDetailsScreen({
 
     // Ensure allProducts is populated
     if (initialAllProducts && initialAllProducts.length > 0) {
-      setAllProducts(initialAllProducts);
+      setAllProducts(initialAllProducts.filter((p) => isProductVisibleInMode(p, storeMode)));
     } else {
-      fetch("/api/products")
+      fetch(`/api/products?mode=${storeMode}`)
         .then((r) => r.json())
         .then((d) => {
           if (d.success && Array.isArray(d.products)) {
-            setAllProducts(d.products);
-            try {
-              localStorage.setItem("fc_cached_products", JSON.stringify(d.products));
-            } catch {}
+            setAllProducts(d.products.filter((p: Product) => isProductVisibleInMode(p, storeMode)));
           }
         })
         .catch(console.error);
@@ -522,33 +520,51 @@ export default function ProductDetailsScreen({
     );
   }
 
-  if (!product) {
+  if (!product || !isProductVisibleInMode(product, storeMode)) {
+    const isRestrictedWholesale = Boolean(product && !isProductVisibleInMode(product, storeMode));
     return (
       <div className="min-h-screen w-full bg-[#050505] text-white flex flex-col items-center justify-center p-6 text-center select-none">
         <div className="w-16 h-16 rounded-full bg-[#141109] border border-[#e5a93c] flex items-center justify-center text-[#e5a93c] mb-4">
-          <ShoppingBag className="w-8 h-8" />
+          {isRestrictedWholesale ? <Lock className="w-8 h-8" /> : <ShoppingBag className="w-8 h-8" />}
         </div>
-        <h2 className="text-xl font-serif font-medium mb-2">No Product Selected</h2>
-        <p className="text-[#8e8e93] text-sm mb-6 max-w-[280px]">
-          Please select a product from our shop to view its wholesale details.
+        <h2 className="text-xl font-serif font-medium mb-2">
+          {isRestrictedWholesale ? "Wholesale Exclusive Product" : "No Product Selected"}
+        </h2>
+        <p className="text-[#8e8e93] text-sm mb-6 max-w-[300px]">
+          {isRestrictedWholesale
+            ? "This item is only available in the B2B Wholesale portal and is not listed for retail accounts."
+            : "Please select a product from our shop to view its details."}
         </p>
-        <button
-          type="button"
-          onClick={navShop}
-          className="px-6 py-2.5 rounded-full bg-[#e5a93c] text-black font-semibold text-sm hover:bg-[#f5c767] transition-all cursor-pointer"
-        >
-          Go to Shop
-        </button>
+        <div className="flex items-center gap-3">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="px-5 py-2.5 rounded-full bg-[#141414] border border-[#2a2a2a] text-white font-medium text-sm hover:border-[#e5a93c]/60 transition-all cursor-pointer"
+            >
+              Go Back
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={navShop}
+            className="px-6 py-2.5 rounded-full bg-[#e5a93c] text-black font-semibold text-sm hover:bg-[#f5c767] transition-all cursor-pointer"
+          >
+            Go to Shop
+          </button>
+        </div>
       </div>
     );
   }
 
   const isWishlist = wishlist.includes(product.id);
 
-  // Recommendations: prioritize same category, then other items, up to 8 products
+  // Recommendations: prioritize same category, then other items, filtered by active store channel
   const otherProducts = React.useMemo(() => {
     if (!product) return [];
-    const available = allProducts.filter((p) => p.id !== product.id);
+    const available = allProducts.filter(
+      (p) => p.id !== product.id && isProductVisibleInMode(p, storeMode)
+    );
     const sameCat = available.filter(
       (p) => p.category && product.category && p.category.toLowerCase() === product.category.toLowerCase()
     );

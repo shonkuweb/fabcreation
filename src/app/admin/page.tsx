@@ -43,8 +43,10 @@ import {
   RefreshCw,
   Video,
   Film,
+  Calendar,
 } from "lucide-react";
 import type { Product, Category, Order, WholesaleApplication, RetailUser } from "@/lib/db";
+import { matchesOrderFilter } from "@/lib/orderSearch";
 import { type StoreSettings, defaultSettings } from "@/lib/settings";
 import AboutUsModal from "@/components/AboutUsModal";
 
@@ -89,6 +91,8 @@ export default function AdminPage() {
 
   // Search filter
   const [searchQuery, setSearchQuery] = useState("");
+  const [orderSearchQuery, setOrderSearchQuery] = useState("");
+  const [orderDateFilter, setOrderDateFilter] = useState("");
 
   // Product Modal (Add/Edit)
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
@@ -1949,7 +1953,11 @@ export default function AdminPage() {
         {activeTab === "orders" && (() => {
           const wholesaleOrders = orders.filter((o) => o.orderType === "wholesale");
           const retailOrders = orders.filter((o) => o.orderType !== "wholesale");
-          const displayedOrders = adminOrdersTab === "wholesale" ? wholesaleOrders : retailOrders;
+          const channelOrders = adminOrdersTab === "wholesale" ? wholesaleOrders : retailOrders;
+          const displayedOrders = channelOrders.filter((o) =>
+            matchesOrderFilter(o, orderSearchQuery, orderDateFilter)
+          );
+          const hasActiveOrderFilters = Boolean(orderSearchQuery.trim() || orderDateFilter);
 
           return (
             <div className="space-y-4">
@@ -2009,6 +2017,56 @@ export default function AdminPage() {
                 </div>
               </div>
 
+              {/* Search Bar: Customer Name, Order ID & Date */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8e8e93]" />
+                  <input
+                    type="text"
+                    placeholder="Search orders by name, order ID (e.g. FC-1001), or date..."
+                    value={orderSearchQuery}
+                    onChange={(e) => setOrderSearchQuery(e.target.value)}
+                    className="w-full h-10 rounded-xl bg-[#0f0f0f] border border-[#262626] pl-9 pr-8 text-xs text-white placeholder-[#666] outline-none focus:border-[#e5a93c]"
+                  />
+                  {orderSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setOrderSearchQuery("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8e8e93] hover:text-white p-0.5 cursor-pointer"
+                      title="Clear search"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 sm:flex-initial">
+                    <Calendar className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#e5a93c] pointer-events-none" />
+                    <input
+                      type="date"
+                      value={orderDateFilter}
+                      onChange={(e) => setOrderDateFilter(e.target.value)}
+                      aria-label="Filter orders by date"
+                      title="Filter by order date"
+                      className="h-10 w-full sm:w-auto rounded-xl bg-[#0f0f0f] border border-[#262626] pl-8 pr-3 text-xs text-white outline-none focus:border-[#e5a93c] [color-scheme:dark]"
+                    />
+                  </div>
+                  {hasActiveOrderFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSearchQuery("");
+                        setOrderDateFilter("");
+                      }}
+                      className="h-10 px-3 rounded-xl bg-[#141414] border border-[#2a2a2a] hover:border-[#e5a93c]/60 text-xs text-[#e5a93c] font-medium transition-colors cursor-pointer shrink-0"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
               {displayedOrders.length > 0 ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {displayedOrders.map((ord) => (
@@ -2041,20 +2099,20 @@ export default function AdminPage() {
                         {/* Status Badge & Actions */}
                         <div className="flex items-center gap-2">
                           <select
-                            value={ord.status}
+                            value={!ord.status || (ord.status as string) === "Pending" ? "Confirmed" : ord.status}
                             onChange={(e) => handleUpdateOrderStatus(ord.id, e.target.value)}
                             className={`text-xs font-semibold rounded-lg px-2.5 py-1 border outline-none cursor-pointer ${
                               ord.status === "Delivered"
                                 ? "bg-emerald-950/60 text-emerald-400 border-emerald-800"
                                 : ord.status === "Dispatched"
                                 ? "bg-blue-950/60 text-blue-400 border-blue-800"
-                                : ord.status === "Confirmed"
-                                ? "bg-amber-950/60 text-[#f5c767] border-[#e5a93c]"
-                                : "bg-neutral-900 text-neutral-400 border-neutral-700"
+                                : ord.status === "Packing"
+                                ? "bg-purple-950/60 text-purple-300 border-purple-700"
+                                : "bg-amber-950/60 text-[#f5c767] border-[#e5a93c]"
                             }`}
                           >
-                            <option value="Pending">Pending</option>
                             <option value="Confirmed">Confirmed</option>
+                            <option value="Packing">Packing</option>
                             <option value="Dispatched">Dispatched</option>
                             <option value="Delivered">Delivered</option>
                           </select>
@@ -2230,13 +2288,29 @@ export default function AdminPage() {
                   ))}
                 </div>
               ) : (
-                <div className="w-full bg-[#0d0d0d] border border-[#222222] rounded-[20px] p-12 text-center">
+                <div className="w-full bg-[#0d0d0d] border border-[#222222] rounded-[20px] p-12 text-center space-y-2">
                   <p className="text-white font-medium text-sm">
-                    No {adminOrdersTab === "wholesale" ? "wholesale" : "retail"} orders found
+                    {hasActiveOrderFilters
+                      ? `No matching ${adminOrdersTab === "wholesale" ? "wholesale" : "retail"} orders found`
+                      : `No ${adminOrdersTab === "wholesale" ? "wholesale" : "retail"} orders found`}
                   </p>
-                  <p className="text-[#8e8e93] text-xs mt-1">
-                    Orders placed on the {adminOrdersTab === "wholesale" ? "wholesale" : "retail"} store will appear here.
+                  <p className="text-[#8e8e93] text-xs">
+                    {hasActiveOrderFilters
+                      ? "Try adjusting the search text or date filter."
+                      : `Orders placed on the ${adminOrdersTab === "wholesale" ? "wholesale" : "retail"} store will appear here.`}
                   </p>
+                  {hasActiveOrderFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSearchQuery("");
+                        setOrderDateFilter("");
+                      }}
+                      className="mt-2 px-4 py-1.5 rounded-full bg-[#1c160c] border border-[#e5a93c]/60 text-[#e5a93c] text-xs font-semibold hover:bg-[#e5a93c] hover:text-black transition-all cursor-pointer"
+                    >
+                      Reset Search &amp; Date
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -2279,7 +2353,7 @@ export default function AdminPage() {
               <p className="text-xs text-[#a0a0a0] leading-relaxed">
                 • <strong>Products</strong>: Add new jewellery items or edit prices and stock. Uploaded photos are pushed directly to your Cloudflare R2 bucket.<br />
                 • <strong>Categories</strong>: Create new sections (e.g. Rings, Bracelets) that immediately appear in the store's category pop-up.<br />
-                • <strong>Orders</strong>: View incoming buyer orders with phone numbers and mark them as Confirmed, Dispatched, or Delivered.<br />
+                • <strong>Orders</strong>: View incoming buyer orders with phone numbers and mark them as Confirmed, Packing, Dispatched, or Delivered.<br />
                 • <strong>Store Settings</strong>: Change Hero Banner image &amp; title, edit the About Us story and modal, and update Navbar announcement offer tags.<br />
                 • <strong>Account Requests</strong>: Review wholesale buyer applications with shop name, contact email, and Instagram profile. Approve to grant instant wholesale pricing access.
               </p>

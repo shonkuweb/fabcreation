@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useTransition } from "react";
+import React, { useState, useEffect, useTransition, useRef, useCallback, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import HomeScreen from "@/components/HomeScreen";
 import ShopScreen from "@/components/ShopScreen";
@@ -16,7 +16,7 @@ import WholesaleGateScreen from "@/components/WholesaleGateScreen";
 import CategoriesScreen from "@/components/CategoriesScreen";
 import type { Product, Category, OrderItem } from "@/lib/db";
 import { type StoreSettings, defaultSettings } from "@/lib/settings";
-import { getCartCount, fetchCartFromServer, addToCartByMode, isUserLoggedIn } from "@/lib/cart";
+import { getCartCount, fetchCartFromServer, addToCartByMode, isUserLoggedIn, isProductVisibleInMode } from "@/lib/cart";
 
 interface MainStoreAppProps {
   initialProducts?: Product[];
@@ -88,14 +88,67 @@ export default function MainStoreApp({
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(() => {
     const targetId = searchParams?.get("id") || initialProductId;
     if (targetId && initialProducts.length > 0) {
-      return initialProducts.find((p) => p.id === targetId) || initialProducts[0] || null;
+      return (
+        initialProducts.find((p) => p.id === targetId) ||
+        initialProducts.find((p) => isProductVisibleInMode(p, storeMode)) ||
+        null
+      );
     }
-    return initialProducts[0] || null;
+    return initialProducts.find((p) => isProductVisibleInMode(p, storeMode)) || null;
   });
 
-  const [previousTab, setPreviousTab] = useState<"home" | "shop">("home");
+  const visibleProducts = useMemo(
+    () => initialProducts.filter((p) => isProductVisibleInMode(p, storeMode)),
+    [initialProducts, storeMode]
+  );
+
+  const visitedProductsRef = useRef<Map<string, Product>>(new Map());
+  useEffect(() => {
+    initialProducts.forEach((p) => {
+      if (p?.id) visitedProductsRef.current.set(p.id, p);
+    });
+  }, [initialProducts]);
+
+  const findProductById = useCallback(
+    (productId: string): Product | null => {
+      const fromMap = visitedProductsRef.current.get(productId);
+      if (fromMap) return fromMap;
+      const fromInitial = initialProducts.find((p) => p.id === productId);
+      if (fromInitial) return fromInitial;
+      try {
+        const cached = localStorage.getItem("fc_cached_products");
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) {
+            const matched = parsed.find((p: Product) => p.id === productId);
+            if (matched) return matched;
+          }
+        }
+        const saved = localStorage.getItem("fc_selected_product");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && parsed.id === productId) return parsed;
+        }
+      } catch {}
+      return null;
+    },
+    [initialProducts]
+  );
+
   const [userMobile, setUserMobile] = useState("8726275466");
   const [cartCount, setCartCount] = useState(0);
+
+  // Stamp initial history entry so in-app back navigation knows when it can safely call window.history.back()
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (typeof window.history.state?.__fcIdx !== "number") {
+      window.history.replaceState(
+        { ...(window.history.state || {}), __fcIdx: 0 },
+        "",
+        window.location.href
+      );
+    }
+  }, []);
 
   // Load user details, store mode, and initial cart count from database & storage
   useEffect(() => {
@@ -194,33 +247,81 @@ export default function MainStoreApp({
       } else {
         currentUrl.searchParams.delete("mode");
       }
-      window.history.replaceState(null, "", currentUrl.toString());
+      window.history.replaceState(
+        { ...(window.history.state || {}) },
+        "",
+        currentUrl.toString()
+      );
     }
   };
 
-  // Sync tab with URL back/forward navigation
-  useEffect(() => {
-    const currentTabParam = searchParams?.get("tab");
-    const currentId = searchParams?.get("id");
-    const currentCat = searchParams?.get("cat");
+  const resolveViewFromUrl = useCallback(
+    (params: Pick<URLSearchParams, "get"> | null | undefined, pathname?: string) => {
+      const currentTabParam = params?.get("tab");
+      const currentId = params?.get("id");
+      const currentCat = params?.get("cat");
 
-    if (currentId) {
-      const found = initialProducts.find((p) => p.id === currentId);
-      if (found) setSelectedProduct(found);
-      setTab("product");
-    } else if (currentTabParam === "categories") {
-      setTab("categories");
-    } else if (currentTabParam === "shop") {
-      setTab("shop");
-      if (currentCat) setSelectedCategory(currentCat);
-    } else if (currentTabParam === "cart") {
-      setTab("cart");
-    } else if (currentTabParam === "account") {
-      setTab("account");
-    } else if (currentTabParam === "home" || !currentTabParam) {
-      setTab("home");
+      if (currentId || currentTabParam === "product") {
+        return {
+          tab: "product" as const,
+          category: currentCat || null,
+          productId: currentId || null,
+        };
+      }
+      if (currentTabParam === "categories" || (!currentTabParam && pathname === "/categories")) {
+        return { tab: "categories" as const, category: null, productId: null };
+      }
+      if (currentTabParam === "shop") {
+        return { tab: "shop" as const, category: currentCat || null, productId: null };
+      }
+      if (currentTabParam === "cart") {
+        return { tab: "cart" as const, category: null, productId: null };
+      }
+      if (currentTabParam === "account") {
+        return { tab: "account" as const, category: null, productId: null };
+      }
+      return { tab: "home" as const, category: null, productId: null };
+    },
+    []
+  );
+
+  // Sync tab with URL searchParams changes
+  useEffect(() => {
+    const pathname = typeof window !== "undefined" ? window.location.pathname : undefined;
+    const resolved = resolveViewFromUrl(searchParams, pathname);
+    setTab(resolved.tab);
+    if (resolved.tab === "shop") {
+      setSelectedCategory(resolved.category);
     }
-  }, [searchParams, initialProducts]);
+    if (resolved.tab === "product" && resolved.productId) {
+      const found = findProductById(resolved.productId);
+      if (found) setSelectedProduct(found);
+    }
+  }, [searchParams, resolveViewFromUrl, findProductById]);
+
+  // Sync state immediately on browser back/forward (popstate)
+  useEffect(() => {
+    const handlePopState = () => {
+      if (typeof window === "undefined") return;
+      const params = new URLSearchParams(window.location.search);
+      const urlMode = params.get("mode") === "wholesale" ? "wholesale" : "retail";
+      setStoreMode(urlMode);
+
+      const resolved = resolveViewFromUrl(params, window.location.pathname);
+      setTab(resolved.tab);
+      if (resolved.tab === "shop") {
+        setSelectedCategory(resolved.category);
+      }
+      if (resolved.tab === "product" && resolved.productId) {
+        const found = findProductById(resolved.productId);
+        if (found) setSelectedProduct(found);
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [resolveViewFromUrl, findProductById]);
 
   const buildTabUrl = (params: Record<string, string>) => {
     const search = new URLSearchParams();
@@ -234,14 +335,21 @@ export default function MainStoreApp({
     return qs ? `/home?${qs}` : "/home";
   };
 
+  const pushTabHistory = (nextUrl: string) => {
+    if (typeof window === "undefined") return;
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl === nextUrl) return;
+    const currentIdx =
+      typeof window.history.state?.__fcIdx === "number" ? window.history.state.__fcIdx : 0;
+    window.history.pushState({ __fcIdx: currentIdx + 1 }, "", nextUrl);
+  };
+
   // Seamless in-place tab navigation handlers
   const goToHome = () => {
     startTransition(() => {
       setTab("home");
       window.scrollTo({ top: 0, behavior: "smooth" });
-      if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", buildTabUrl({}));
-      }
+      pushTabHistory(buildTabUrl({}));
     });
   };
 
@@ -249,9 +357,7 @@ export default function MainStoreApp({
     startTransition(() => {
       setTab("categories");
       window.scrollTo({ top: 0, behavior: "smooth" });
-      if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", buildTabUrl({ tab: "categories" }));
-      }
+      pushTabHistory(buildTabUrl({ tab: "categories" }));
     });
   };
 
@@ -261,12 +367,10 @@ export default function MainStoreApp({
       setSelectedCategory(category);
       setTab("shop");
       window.scrollTo({ top: 0, behavior: "smooth" });
-      if (typeof window !== "undefined") {
-        const url = category
-          ? buildTabUrl({ tab: "shop", cat: category })
-          : buildTabUrl({ tab: "shop" });
-        window.history.replaceState(null, "", url);
-      }
+      const url = category
+        ? buildTabUrl({ tab: "shop", cat: category })
+        : buildTabUrl({ tab: "shop" });
+      pushTabHistory(url);
     });
   };
 
@@ -274,9 +378,7 @@ export default function MainStoreApp({
     startTransition(() => {
       setTab("cart");
       window.scrollTo({ top: 0, behavior: "smooth" });
-      if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", buildTabUrl({ tab: "cart" }));
-      }
+      pushTabHistory(buildTabUrl({ tab: "cart" }));
     });
   };
 
@@ -284,16 +386,14 @@ export default function MainStoreApp({
     startTransition(() => {
       setTab("account");
       window.scrollTo({ top: 0, behavior: "smooth" });
-      if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", buildTabUrl({ tab: "account" }));
-      }
+      pushTabHistory(buildTabUrl({ tab: "account" }));
     });
   };
 
   const goToProduct = (product: Product) => {
     startTransition(() => {
-      if (tab === "home" || tab === "shop") {
-        setPreviousTab(tab);
+      if (product?.id) {
+        visitedProductsRef.current.set(product.id, product);
       }
       setSelectedProduct(product);
       setTab("product");
@@ -301,14 +401,19 @@ export default function MainStoreApp({
       try {
         localStorage.setItem("fc_selected_product", JSON.stringify(product));
       } catch {}
-      if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", buildTabUrl({ tab: "product", id: product.id }));
-      }
+      pushTabHistory(buildTabUrl({ tab: "product", id: product.id }));
     });
   };
 
-  const goBackFromProduct = () => {
-    if (previousTab === "shop") {
+  const goBack = (fallbackTab: "home" | "shop" = "home") => {
+    if (typeof window !== "undefined") {
+      const idx = window.history.state?.__fcIdx;
+      if (typeof idx === "number" && idx > 0) {
+        window.history.back();
+        return;
+      }
+    }
+    if (fallbackTab === "shop") {
       goToShop(selectedCategory);
     } else {
       goToHome();
@@ -448,7 +553,7 @@ export default function MainStoreApp({
         <>
           {tab === "categories" && (
             <CategoriesScreen
-              products={initialProducts}
+              products={visibleProducts}
               categories={initialCategories}
               cartCount={cartCount}
               storeMode={storeMode}
@@ -469,12 +574,13 @@ export default function MainStoreApp({
               onSelectCategory={goToShop}
               onSignOut={handleSignOut}
               onOpenMenu={() => setIsMenuOpen(true)}
+              onBack={() => goBack("home")}
             />
           )}
 
           {tab === "shop" && (
             <ShopScreen
-              products={initialProducts}
+              products={visibleProducts}
               categories={initialCategories}
               cartCount={cartCount}
               selectedCategory={selectedCategory}
@@ -502,7 +608,7 @@ export default function MainStoreApp({
             <CartScreen
               userMobile={userMobile}
               categories={initialCategories}
-              products={initialProducts}
+              products={visibleProducts}
               storeMode={storeMode}
               settings={settings}
               onSwitchStoreMode={handleSwitchStoreMode}
@@ -516,6 +622,7 @@ export default function MainStoreApp({
               onSelectCategory={goToShop}
               onSelectProduct={goToProduct}
               onSignOut={handleSignOut}
+              onBack={() => goBack("shop")}
             />
           )}
 
@@ -538,13 +645,14 @@ export default function MainStoreApp({
               onSelectProduct={goToProduct}
               onSelectCategory={goToShop}
               onSignOut={handleSignOut}
+              onBack={() => goBack("home")}
             />
           )}
 
       {tab === "product" && (
         <ProductDetailsScreen
           product={selectedProduct}
-          allProducts={initialProducts}
+          allProducts={visibleProducts}
           categories={initialCategories}
           cartCount={cartCount}
           storeMode={storeMode}
@@ -562,13 +670,13 @@ export default function MainStoreApp({
           onSelectProduct={goToProduct}
           onSelectCategory={goToShop}
           onSignOut={handleSignOut}
-          onBack={goBackFromProduct}
+          onBack={() => goBack("shop")}
         />
       )}
 
       {tab === "home" && (
         <HomeScreen
-          products={initialProducts}
+          products={visibleProducts}
           categories={initialCategories}
           cartCount={cartCount}
           storeMode={storeMode}

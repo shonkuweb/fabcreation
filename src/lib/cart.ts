@@ -456,6 +456,71 @@ export function getAccountAddresses(mode: StoreMode): UserAddress[] {
   return [];
 }
 
+export function isProductVisibleInMode(
+  product: Pick<Product, "channel"> | null | undefined,
+  mode: StoreMode
+): boolean {
+  if (!product) return false;
+  if (mode === "wholesale") {
+    return product.channel === "wholesale" || product.channel === "both" || !product.channel;
+  }
+  return product.channel === "retail" || product.channel === "both" || !product.channel;
+}
+
+export function savePrimaryOrderAddress(
+  mode: StoreMode,
+  address: Omit<UserAddress, "id"> & { id?: string },
+  contact?: { name?: string; email?: string; mobile?: string }
+): UserAddress[] {
+  const existing = getAccountAddresses(mode);
+  const normLine = (address.addressLine || "").trim().toLowerCase();
+  const normPin = (address.pincode || "").trim().toLowerCase();
+
+  const primaryAddr: UserAddress = {
+    id: address.id || `addr_${Date.now()}`,
+    contactName: (address.contactName || "").trim(),
+    phone: (address.phone || "").replace(/\D/g, ""),
+    addressLine: (address.addressLine || "").trim(),
+    city: (address.city || "").trim(),
+    state: (address.state || "").trim(),
+    pincode: (address.pincode || "").trim(),
+    ...(address.businessName ? { businessName: address.businessName.trim() } : {}),
+    ...(address.gstin ? { gstin: address.gstin.trim() } : {}),
+  };
+
+  const remaining = existing.filter((a) => {
+    const lineMatch = (a.addressLine || "").trim().toLowerCase() === normLine;
+    const pinMatch = (a.pincode || "").trim().toLowerCase() === normPin;
+    return !(lineMatch && pinMatch);
+  });
+
+  const merged = [primaryAddr, ...remaining];
+  saveAccountAddresses(mode, merged);
+
+  if (typeof window !== "undefined" && contact) {
+    const prefix = getAccountKeyPrefix(mode);
+    try {
+      if (contact.name?.trim()) {
+        localStorage.setItem(`${prefix}_name`, contact.name.trim());
+        localStorage.setItem("fc_user_name", contact.name.trim());
+      }
+      if (contact.email?.trim()) {
+        localStorage.setItem(`${prefix}_email`, contact.email.trim());
+        localStorage.setItem("fc_user_email", contact.email.trim());
+      }
+      const cleanMobile = (contact.mobile || "").replace(/\D/g, "");
+      if (cleanMobile) {
+        localStorage.setItem(`${prefix}_mobile`, cleanMobile);
+        if (mode === "retail") {
+          localStorage.setItem("fc_user_mobile", cleanMobile);
+        }
+      }
+    } catch {}
+  }
+
+  return merged;
+}
+
 export function saveAccountAddresses(mode: StoreMode, addresses: UserAddress[]): void {
   if (typeof window === "undefined") return;
   const prefix = getAccountKeyPrefix(mode);

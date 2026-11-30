@@ -65,7 +65,7 @@ export interface Order {
   gst: number;
   shipping: number;
   total: number;
-  status: "Pending" | "Confirmed" | "Dispatched" | "Delivered";
+  status: "Confirmed" | "Packing" | "Dispatched" | "Delivered";
   paymentStatus?: "pending" | "paid" | "failed";
   paymentMethod?: "razorpay" | "cod" | "manual";
   razorpayOrderId?: string;
@@ -242,6 +242,7 @@ function getDb(): DatabaseData {
     const normalizedOrders: Order[] = rawOrders.map((o: any) => ({
       ...o,
       orderType: o.orderType || "retail",
+      status: !o.status || o.status === "Pending" ? "Confirmed" : o.status,
     }));
 
     // Retail Users Table
@@ -515,6 +516,7 @@ export function createOrder(orderData: Omit<Order, "id" | "orderNumber" | "creat
   const orderNumber = `FC-${1000 + db.orders.length + 1}`;
   const newOrder: Order = {
     ...orderData,
+    status: !orderData.status || (orderData.status as string) === "Pending" ? "Confirmed" : orderData.status,
     orderType: orderData.orderType || "retail",
     id: `ord-${Date.now()}`,
     orderNumber,
@@ -527,7 +529,7 @@ export function createOrder(orderData: Omit<Order, "id" | "orderNumber" | "creat
 
 export function updateOrderStatus(
   id: string,
-  status: "Pending" | "Confirmed" | "Dispatched" | "Delivered"
+  status: "Confirmed" | "Packing" | "Dispatched" | "Delivered"
 ): Order | null {
   const db = getDb();
   const order = db.orders.find((o) => o.id === id);
@@ -696,6 +698,34 @@ export function upsertUserAccount(
     };
   } else {
     const cleanMobile = (data.mobile || key).replace(/\D/g, "");
+    const existing = cleanMobile
+      ? getWholesaleUserByMobile(cleanMobile)
+      : data.email
+      ? getWholesaleUserByEmail(data.email)
+      : null;
+
+    if (existing) {
+      const updated = updateWholesaleUser(existing.id, {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.companyName !== undefined ? { businessName: data.companyName } : {}),
+        ...(data.email !== undefined ? { email: data.email } : {}),
+        ...(data.gstin !== undefined ? { gstin: data.gstin } : {}),
+        ...(Array.isArray(data.addresses) ? { addresses: data.addresses } : {}),
+      })!;
+      return {
+        id: updated.id,
+        accountType: "wholesale",
+        name: updated.name,
+        companyName: updated.businessName,
+        email: updated.email,
+        mobile: updated.mobile,
+        gstin: updated.gstin,
+        addresses: updated.addresses || [],
+        createdAt: updated.createdAt,
+        updatedAt: updated.updatedAt,
+      };
+    }
+
     const wsUser = createWholesaleUser({
       name: data.name || "Wholesale Partner",
       businessName: data.companyName || "Wholesale Business",
@@ -703,19 +733,114 @@ export function upsertUserAccount(
       mobile: cleanMobile,
       gstin: data.gstin,
     });
+    const finalUser = Array.isArray(data.addresses)
+      ? updateWholesaleUser(wsUser.id, { addresses: data.addresses }) || wsUser
+      : wsUser;
     return {
-      id: wsUser.id,
+      id: finalUser.id,
       accountType: "wholesale",
-      name: wsUser.name,
-      companyName: wsUser.businessName,
-      email: wsUser.email,
-      mobile: wsUser.mobile,
-      gstin: wsUser.gstin,
-      addresses: wsUser.addresses || [],
-      createdAt: wsUser.createdAt,
-      updatedAt: wsUser.updatedAt,
+      name: finalUser.name,
+      companyName: finalUser.businessName,
+      email: finalUser.email,
+      mobile: finalUser.mobile,
+      gstin: finalUser.gstin,
+      addresses: finalUser.addresses || [],
+      createdAt: finalUser.createdAt,
+      updatedAt: finalUser.updatedAt,
     };
   }
+}
+
+export function mergePrimaryAddress(
+  existing: UserAddress[] = [],
+  incoming: Omit<UserAddress, "id"> & { id?: string }
+): UserAddress[] {
+  const normLine = (incoming.addressLine || "").trim().toLowerCase();
+  const normPin = (incoming.pincode || "").trim().toLowerCase();
+  const primaryAddr: UserAddress = {
+    id: incoming.id || `addr-${Date.now()}`,
+    contactName: (incoming.contactName || "").trim(),
+    phone: (incoming.phone || "").replace(/\D/g, ""),
+    addressLine: (incoming.addressLine || "").trim(),
+    city: (incoming.city || "").trim(),
+    state: (incoming.state || "").trim(),
+    pincode: (incoming.pincode || "").trim(),
+    ...(incoming.businessName ? { businessName: incoming.businessName.trim() } : {}),
+    ...(incoming.gstin ? { gstin: incoming.gstin.trim() } : {}),
+  };
+
+  const remaining = (Array.isArray(existing) ? existing : []).filter((a) => {
+    const lineMatch = (a.addressLine || "").trim().toLowerCase() === normLine;
+    const pinMatch = (a.pincode || "").trim().toLowerCase() === normPin;
+    return !(lineMatch && pinMatch);
+  });
+
+  return [primaryAddr, ...remaining];
+}
+
+export function saveCustomerPrimaryAddress(
+  accountType: "retail" | "wholesale",
+  identifier: { email?: string; mobile?: string; name?: string },
+  address: Omit<UserAddress, "id"> & { id?: string }
+): UserAddress[] | null {
+  if (!address || !(address.addressLine || "").trim()) return null;
+
+  const cleanEmail = (identifier.email || "").trim().toLowerCase();
+  const cleanMobile = (identifier.mobile || "").replace(/\D/g, "");
+  const db = getDb();
+
+  if (accountType === "wholesale") {
+    db.wholesaleUsers = db.wholesaleUsers || [];
+    const idx = db.wholesaleUsers.findIndex(
+      (u) =>
+        (cleanMobile && u.mobile.replace(/\D/g, "") === cleanMobile) ||
+        (cleanEmail && (u.email || "").trim().toLowerCase() === cleanEmail)
+    );
+    if (idx === -1) return null;
+    const merged = mergePrimaryAddress(db.wholesaleUsers[idx].addresses || [], address);
+    db.wholesaleUsers[idx].addresses = merged;
+    db.wholesaleUsers[idx].updatedAt = new Date().toISOString();
+    saveDb(db);
+    return merged;
+  }
+
+  db.retailUsers = db.retailUsers || [];
+  const idx = db.retailUsers.findIndex(
+    (u) =>
+      (cleanEmail && (u.email || "").trim().toLowerCase() === cleanEmail) ||
+      (cleanMobile && (u.mobile || "").replace(/\D/g, "") === cleanMobile)
+  );
+  const now = new Date().toISOString();
+
+  if (idx > -1) {
+    const existing = db.retailUsers[idx];
+    const merged = mergePrimaryAddress(existing.addresses || [], address);
+    db.retailUsers[idx] = {
+      ...existing,
+      name: (identifier.name || "").trim() || existing.name,
+      mobile: cleanMobile || existing.mobile || "",
+      addresses: merged,
+      updatedAt: now,
+    };
+    saveDb(db);
+    return merged;
+  }
+
+  const fallbackKey = cleanEmail || cleanMobile;
+  if (!fallbackKey) return null;
+  const merged = mergePrimaryAddress([], address);
+  const newUser: RetailUser = {
+    id: `ret-usr-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    name: (identifier.name || "").trim() || (address.contactName || "").trim() || "Retail Customer",
+    email: cleanEmail || fallbackKey,
+    mobile: cleanMobile,
+    addresses: merged,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.retailUsers.push(newUser);
+  saveDb(db);
+  return merged;
 }
 
 export function getUserAccounts(accountType?: "wholesale" | "retail"): UserAccount[] {

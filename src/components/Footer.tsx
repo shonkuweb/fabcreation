@@ -7,7 +7,6 @@ import {
   ChevronUp,
   Facebook,
   Instagram,
-  Youtube,
 } from "lucide-react";
 
 import { useRouter } from "next/navigation";
@@ -87,15 +86,6 @@ export default function Footer({ onNavigateShop, onNavigateHome, onNavigateAccou
             {/* Social Media Links */}
             <div className="flex items-center gap-3">
               <a
-                href="https://facebook.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-9 h-9 rounded-full border border-[#e5a93c] flex items-center justify-center text-[#e5a93c] hover:bg-[#e5a93c] hover:text-black transition-all"
-                title="Facebook"
-              >
-                <Facebook className="w-4 h-4 fill-current" />
-              </a>
-              <a
                 href="https://instagram.com"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -105,13 +95,13 @@ export default function Footer({ onNavigateShop, onNavigateHome, onNavigateAccou
                 <Instagram className="w-4 h-4" />
               </a>
               <a
-                href="https://youtube.com"
+                href="https://facebook.com"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-9 h-9 rounded-full border border-[#e5a93c] flex items-center justify-center text-[#e5a93c] hover:bg-[#e5a93c] hover:text-black transition-all"
-                title="YouTube"
+                title="Facebook"
               >
-                <Youtube className="w-4 h-4" />
+                <Facebook className="w-4 h-4 fill-current" />
               </a>
             </div>
 
@@ -138,7 +128,7 @@ export default function Footer({ onNavigateShop, onNavigateHome, onNavigateAccou
                   className="flex items-center gap-2 text-[#d1d5db] hover:text-[#e5a93c] transition-colors cursor-pointer"
                 >
                   <ChevronRight className="w-3.5 h-3.5 text-[#e5a93c]" />
-                  <span>Retail Collection</span>
+                  <span>Collection</span>
                 </button>
               </li>
               <li>
